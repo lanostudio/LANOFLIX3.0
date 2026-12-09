@@ -1,0 +1,171 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id, maxLen) {
+      return id is string && id.size() >= 1 && id.size() <= maxLen && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedOwner(userId) {
+      return isSignedIn()
+        && request.auth.uid == userId
+        && request.auth.token.email_verified == true
+        && request.auth.token.email == 'lanostudio@gmail.com';
+    }
+
+    function isValidUserConfig(data, userId) {
+      return data.keys().hasAll(['ownerId', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'ownerId',
+          'driveFolderId',
+          'driveFolderName',
+          'tgChannelId',
+          'tgChannelTitle',
+          'tgSession',
+          'myList',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.ownerId, 128)
+        && data.ownerId == request.auth.uid
+        && data.ownerId == userId
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp
+        && (!('driveFolderId' in data) || (data.driveFolderId is string && data.driveFolderId.size() <= 128))
+        && (!('driveFolderName' in data) || (data.driveFolderName is string && data.driveFolderName.size() <= 128))
+        && (!('tgChannelId' in data) || (data.tgChannelId is string && data.tgChannelId.size() <= 64))
+        && (!('tgChannelTitle' in data) || (data.tgChannelTitle is string && data.tgChannelTitle.size() <= 128))
+        && (!('tgSession' in data) || (data.tgSession is string && data.tgSession.size() <= 1024))
+        && (!('myList' in data) || (
+          data.myList is list
+          && data.myList.size() <= 100
+          && (data.myList.size() == 0 || (data.myList[0] is string && data.myList[0].size() <= 80))
+        ));
+    }
+
+    function isValidWatchProgress(data, userId, mediaId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'mediaId',
+          'catalogId',
+          'source',
+          'title',
+          'currentTime',
+          'duration',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'mediaId',
+          'catalogId',
+          'source',
+          'title',
+          'episodeLabel',
+          'currentTime',
+          'duration',
+          'updatedAt'
+        ])
+        && isValidId(data.ownerId, 128)
+        && data.ownerId == request.auth.uid
+        && data.ownerId == userId
+        && isValidId(data.mediaId, 80)
+        && data.mediaId == mediaId
+        && isValidId(data.catalogId, 80)
+        && data.source in ['telegram', 'gdrive', 'pchd', 'local']
+        && data.title is string
+        && data.title.size() >= 1
+        && data.title.size() <= 160
+        && (!('episodeLabel' in data) || (data.episodeLabel is string && data.episodeLabel.size() <= 120))
+        && data.currentTime is number
+        && data.currentTime >= 0
+        && data.currentTime <= 86400
+        && data.duration is number
+        && data.duration >= 0
+        && data.duration <= 86400
+        && data.updatedAt is timestamp;
+    }
+
+    match /test/connection {
+      allow get: if isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    match /users/{userId} {
+      allow get: if isValidId(userId, 128) && isVerifiedOwner(userId);
+      allow list: if false;
+      allow create: if isValidId(userId, 128)
+        && isVerifiedOwner(userId)
+        && isValidUserConfig(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(userId, 128)
+        && isVerifiedOwner(userId)
+        && isValidUserConfig(incoming(), userId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'driveFolderId',
+          'driveFolderName',
+          'tgChannelId',
+          'tgChannelTitle',
+          'tgSession',
+          'myList',
+          'updatedAt'
+        ]);
+      allow delete: if false;
+
+      match /progress/{mediaId} {
+        allow get: if isValidId(userId, 128)
+          && isValidId(mediaId, 80)
+          && isVerifiedOwner(userId)
+          && exists(/databases/$(database)/documents/users/$(userId));
+        allow list: if isVerifiedOwner(userId)
+          && existing().ownerId == request.auth.uid
+          && exists(/databases/$(database)/documents/users/$(userId));
+        allow create: if isValidId(userId, 128)
+          && isValidId(mediaId, 80)
+          && isVerifiedOwner(userId)
+          && isValidWatchProgress(incoming(), userId, mediaId)
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+        allow update: if isValidId(userId, 128)
+          && isValidId(mediaId, 80)
+          && isVerifiedOwner(userId)
+          && isValidWatchProgress(incoming(), userId, mediaId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().mediaId == existing().mediaId
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'catalogId',
+            'source',
+            'title',
+            'episodeLabel',
+            'currentTime',
+            'duration',
+            'updatedAt'
+          ])
+          && exists(/databases/$(database)/documents/users/$(userId));
+        allow delete: if isValidId(userId, 128)
+          && isValidId(mediaId, 80)
+          && isVerifiedOwner(userId)
+          && existing().ownerId == request.auth.uid;
+      }
+    }
+  }
+}

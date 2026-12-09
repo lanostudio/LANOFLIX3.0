@@ -1,0 +1,8 @@
+{
+  "name": "LANOFLIX 3.0",
+  "description": "Sua plataforma pessoal de Filmes e Séries.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

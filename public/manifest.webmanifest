@@ -1,0 +1,22 @@
+{
+  "name": "LANOFLIX",
+  "short_name": "LANOFLIX",
+  "description": "Seu catálogo pessoal estilo streaming para filmes e séries no TeleDrive, Google Drive e HD do PC.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#070709",
+  "theme_color": "#070709",
+  "icons": [
+    {
+      "src": "/icon-512.png?v=2",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/favicon.svg?v=2",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}

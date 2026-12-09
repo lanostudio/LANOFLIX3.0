@@ -1,0 +1,121 @@
+{
+  "entities": {
+    "UserConfig": {
+      "title": "UserConfig",
+      "description": "Compact cross-device owner settings for fixed Google Drive folder, pinned Telegram channel, persistent Telegram session, and My List.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the owner."
+        },
+        "driveFolderId": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "Fixed Google Drive root folder ID (or 'all')."
+        },
+        "driveFolderName": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "Display name of the fixed Google Drive folder."
+        },
+        "tgChannelId": {
+          "type": "string",
+          "maxLength": 64,
+          "description": "Pinned main Telegram channel ID."
+        },
+        "tgChannelTitle": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "Pinned main Telegram channel title."
+        },
+        "tgSession": {
+          "type": "string",
+          "maxLength": 1024,
+          "description": "Saved Telegram StringSession for automatic persistent reconnect."
+        },
+        "myList": {
+          "type": "array",
+          "description": "Bounded list of up to 100 saved catalog IDs."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": ["ownerId", "createdAt", "updatedAt"]
+    },
+    "WatchProgress": {
+      "title": "WatchProgress",
+      "description": "Compact resume timestamp for a movie or episode watched across devices.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the owner."
+        },
+        "mediaId": {
+          "type": "string",
+          "maxLength": 80,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Media file identifier."
+        },
+        "catalogId": {
+          "type": "string",
+          "maxLength": 80,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Catalog movie or series ID."
+        },
+        "source": {
+          "type": "string",
+          "enum": ["telegram", "gdrive", "pchd", "local"],
+          "description": "Origin media source."
+        },
+        "title": {
+          "type": "string",
+          "maxLength": 160,
+          "description": "Title of the movie or series."
+        },
+        "episodeLabel": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Optional episode identifier."
+        },
+        "currentTime": {
+          "type": "number",
+          "description": "Playback position in seconds."
+        },
+        "duration": {
+          "type": "number",
+          "description": "Total duration in seconds."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": ["ownerId", "mediaId", "catalogId", "source", "title", "currentTime", "duration", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserConfig" },
+      "description": "Owner cross-device configuration (fixed Drive folder, pinned Telegram channel/session, My List)."
+    },
+    "/users/{userId}/progress/{mediaId}": {
+      "schema": { "$ref": "#/entities/WatchProgress" },
+      "description": "Compact per-title playback progress entries synced across devices."
+    }
+  }
+}

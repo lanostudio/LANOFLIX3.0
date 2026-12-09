@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <radialGradient id="bg-glow" cx="50%" cy="42%" r="65%">
+      <stop offset="0%" stop-color="#1A151B" />
+      <stop offset="100%" stop-color="#070709" />
+    </radialGradient>
+    <linearGradient id="l-grad" x1="36.68" y1="111.57" x2="101.24" y2="111.57" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#7c1319" />
+      <stop offset="13%" stop-color="#9e151c" />
+      <stop offset="26%" stop-color="#bb181f" />
+      <stop offset="41%" stop-color="#d11921" />
+      <stop offset="57%" stop-color="#e01b22" />
+      <stop offset="75%" stop-color="#ea1b23" />
+      <stop offset="100%" stop-color="#ed1c24" />
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#bg-glow)" />
+  <g transform="translate(129.86 86) scale(2.491938)">
+    <path fill="#ed1c24" d="M36.68,130.79c-12.71,1.22-24.24,3-36.68,5.65C0,90.96,0,45.48,0,0h36.79c-.04,43.6-.08,87.19-.12,130.79Z" />
+    <path fill="url(#l-grad)" d="M36.68,130.79c.01-14.67.03-29.33.04-44,21.91-.47,42.88.75,64.52,3.75v45.9c-20.81-5.11-43.02-7.25-64.56-5.65Z" />
+  </g>
+</svg>
