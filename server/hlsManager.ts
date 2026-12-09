@@ -251,7 +251,7 @@ function buildHlsFfmpegArgs(opts: HlsJobOptions, dir: string, m3u8Path: string, 
       '-c:v',
       'libx264',
       '-preset',
-      'veryfast',
+      'superfast',
       '-profile:v',
       'high',
       '-level',
@@ -408,8 +408,8 @@ function spawnHlsJobProcess(job: HlsJob, forceTranscodeOverride: boolean): void 
     if (job.proc !== proc) return;
     job.exited = true;
     job.exitCode = code;
-    if (code !== 0 && code !== null && job.lastStderr) {
-      console.warn(
+    if (code !== 0 && code !== null && job.isTranscoding && job.lastStderr) {
+      console.info(
         `[ffmpeg-hls] exited code=${code} transcode=${job.isTranscoding} file=${job.opts.fileName}: ${job.lastStderr}`
       );
     }
@@ -520,11 +520,11 @@ export async function serveHlsPlaylist(
       // universal H.264 High@L4.1 + AAC transcode mode on the very same request!
       if (!job.isTranscoding && !job.autoFallbackAttempted && !job.authExpired && job.exitCode !== 0) {
         job.autoFallbackAttempted = true;
-        console.warn(
-          `[ffmpeg-hls] Stream-copy failed for ${job.opts.fileName}; auto-switching to universal H.264 transcode.`
+        console.info(
+          `[ffmpeg-hls] Auto-switching ${job.opts.fileName} to universal H.264 transcode.`
         );
         spawnHlsJobProcess(job, true);
-        deadline = Math.max(deadline, Date.now() + 12_000);
+        deadline = Math.max(deadline, Date.now() + 14_000);
         continue;
       }
       break;

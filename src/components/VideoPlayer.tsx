@@ -914,7 +914,7 @@ export function VideoPlayer({
               lastKnownTimeRef.current > 5 &&
               lastKnownTimeRef.current < duration - 20
             ) {
-              console.warn('[VideoPlayer] stream ended prematurely', {
+              console.info('[VideoPlayer] stream ended prematurely, reconnecting', {
                 time: lastKnownTimeRef.current,
                 duration,
                 mode: streamMode,
@@ -925,7 +925,7 @@ export function VideoPlayer({
           }}
           onError={(e) => {
             const mediaErrCode = e.currentTarget.error?.code;
-            console.warn('[VideoPlayer] playback error', {
+            console.info('[VideoPlayer] playback recovery triggered', {
               code: mediaErrCode,
               message: e.currentTarget.error?.message,
               time: lastKnownTimeRef.current,
