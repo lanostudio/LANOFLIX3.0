@@ -26,22 +26,59 @@ const BINARY_SOURCES = {
 
 let bootstrapPromise: Promise<boolean> | null = null;
 
+const EXE_SUFFIX = process.platform === 'win32' ? '.exe' : '';
+const resolvedBinCache: Record<string, string | null> = {};
+
+/**
+ * Procura um executável (ffmpeg/ffprobe) em: variável FFMPEG_PATH / FFPROBE_PATH,
+ * locais comuns (Linux, Homebrew/macOS), PATH do sistema e, por fim, o binário
+ * baixado em runtime. Antes só existia /usr/bin, então em Windows, macOS, Docker
+ * com ffmpeg em /usr/local/bin etc. o conversor era tratado como "indisponível"
+ * e MKV/HEVC/áudio 5.1 não tocavam.
+ */
+function resolveBinary(name: 'ffmpeg' | 'ffprobe', runtimePath: string): string | null {
+  const cached = resolvedBinCache[name];
+  if (cached && fs.existsSync(cached)) return cached;
+
+  const candidates: string[] = [];
+  const envOverride = process.env[name === 'ffmpeg' ? 'FFMPEG_PATH' : 'FFPROBE_PATH'];
+  if (envOverride) candidates.push(envOverride);
+  candidates.push(
+    `/usr/bin/${name}`,
+    `/usr/local/bin/${name}`,
+    `/opt/homebrew/bin/${name}`,
+    `/snap/bin/${name}`
+  );
+  for (const dir of (process.env.PATH || '').split(path.delimiter)) {
+    if (dir) candidates.push(path.join(dir, `${name}${EXE_SUFFIX}`));
+  }
+  candidates.push(runtimePath);
+
+  for (const c of candidates) {
+    try {
+      if (c && fs.existsSync(c) && fs.statSync(c).isFile()) {
+        resolvedBinCache[name] = c;
+        return c;
+      }
+    } catch {
+      // ignora e tenta o próximo candidato
+    }
+  }
+  return null;
+}
+
 export function getFfmpegBin(): string {
-  if (fs.existsSync('/usr/bin/ffmpeg')) return '/usr/bin/ffmpeg';
-  if (fs.existsSync(RUNTIME_FFMPEG_PATH)) return RUNTIME_FFMPEG_PATH;
-  return '/usr/bin/ffmpeg';
+  return resolveBinary('ffmpeg', RUNTIME_FFMPEG_PATH) || '/usr/bin/ffmpeg';
 }
 
 export function getFfprobeBin(): string {
-  if (fs.existsSync('/usr/bin/ffprobe')) return '/usr/bin/ffprobe';
-  if (fs.existsSync(RUNTIME_FFPROBE_PATH)) return RUNTIME_FFPROBE_PATH;
-  return '/usr/bin/ffprobe';
+  return resolveBinary('ffprobe', RUNTIME_FFPROBE_PATH) || '/usr/bin/ffprobe';
 }
 
 export function hasFfmpegAvailable(): boolean {
-  const ff = getFfmpegBin();
-  const fp = getFfprobeBin();
-  return Boolean(ff && fp && fs.existsSync(ff) && fs.existsSync(fp));
+  return Boolean(
+    resolveBinary('ffmpeg', RUNTIME_FFMPEG_PATH) && resolveBinary('ffprobe', RUNTIME_FFPROBE_PATH)
+  );
 }
 
 function extractFileFromTar(tarBuf: Buffer, entrySuffix: string): Buffer | null {
@@ -120,10 +157,10 @@ export async function ensureFfmpegReady(): Promise<boolean> {
   bootstrapPromise = (async () => {
     try {
       await Promise.all([
-        fs.existsSync('/usr/bin/ffmpeg') || fs.existsSync(RUNTIME_FFMPEG_PATH)
+        resolveBinary('ffmpeg', RUNTIME_FFMPEG_PATH)
           ? Promise.resolve(true)
           : downloadAndInstallBinary(BINARY_SOURCES.ffmpeg),
-        fs.existsSync('/usr/bin/ffprobe') || fs.existsSync(RUNTIME_FFPROBE_PATH)
+        resolveBinary('ffprobe', RUNTIME_FFPROBE_PATH)
           ? Promise.resolve(true)
           : downloadAndInstallBinary(BINARY_SOURCES.ffprobe),
       ]);

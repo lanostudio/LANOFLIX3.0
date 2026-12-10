@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process';
 import crypto from 'node:crypto';
+import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import dotenv from 'dotenv';
@@ -44,9 +45,37 @@ process.on('unhandledRejection', (reason) => {
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const PORT = 3000;
+const PORT = Number(process.env.PORT) || 3000;
 const INTERNAL_TOKEN = crypto.randomBytes(32).toString('hex');
-const STREAM_HMAC_KEY = crypto.randomBytes(32);
+
+// Chave de assinatura dos links de reprodução.
+// Antes era aleatória a cada boot: qualquer reinício do servidor (deploy, hibernação,
+// queda) invalidava TODOS os links e o vídeo em andamento dava "sessão expirada".
+// Agora ela é estável: vem de STREAM_SECRET (recomendado) ou de um arquivo local
+// .lanoflix-secret criado automaticamente na primeira execução.
+function loadStableStreamKey(): Buffer {
+  const fromEnv = (process.env.STREAM_SECRET || '').trim();
+  if (fromEnv.length >= 16) {
+    return crypto.createHash('sha256').update(`lanoflix-stream:${fromEnv}`).digest();
+  }
+  const secretFile = path.resolve(__dirname, '.lanoflix-secret');
+  try {
+    const existing = fs.readFileSync(secretFile, 'utf-8').trim();
+    if (existing.length >= 32) return Buffer.from(existing, 'hex');
+  } catch {
+    // arquivo ainda não existe
+  }
+  const fresh = crypto.randomBytes(32);
+  try {
+    fs.writeFileSync(secretFile, fresh.toString('hex'), { mode: 0o600 });
+  } catch {
+    console.warn(
+      '[lanoflix] Não foi possível gravar .lanoflix-secret. Defina STREAM_SECRET nas variáveis de ambiente para que os links de vídeo sobrevivam a reinícios.'
+    );
+  }
+  return fresh;
+}
+const STREAM_HMAC_KEY = loadStableStreamKey();
 const OWNER_EMAIL = (process.env.OWNER_EMAIL || 'lanostudio@gmail.com').trim().toLowerCase();
 
 const teleDrive = new TeleDriveService();
@@ -93,10 +122,47 @@ function getOwnerTokenFromRequest(req: Request): string {
   return '';
 }
 
+// Token do dono assinado (stateless): continua válido depois que o servidor reinicia.
+// Antes ele existia só na memória; no AI Studio/Cloud Run o servidor hiberna e reinicia
+// o tempo todo, e o filme em andamento passava a dar 401 ("sessão expirou").
+const OWNER_SIGNED_TOKEN_TTL_SEC = 7 * 24 * 60 * 60;
+
+function signOwnerToken(email: string): string {
+  const exp = Math.floor(Date.now() / 1000) + OWNER_SIGNED_TOKEN_TTL_SEC;
+  const emailB64 = Buffer.from(email, 'utf-8').toString('base64url');
+  const payload = `o1.${exp}.${emailB64}`;
+  const sig = crypto.createHmac('sha256', STREAM_HMAC_KEY).update(payload).digest('base64url');
+  return `${payload}.${sig}`;
+}
+
+function verifySignedOwnerToken(token: string): boolean {
+  const parts = token.split('.');
+  if (parts.length !== 4 || parts[0] !== 'o1') return false;
+  const exp = Number(parts[1]);
+  if (!Number.isFinite(exp) || exp < Math.floor(Date.now() / 1000)) return false;
+  const expected = crypto
+    .createHmac('sha256', STREAM_HMAC_KEY)
+    .update(`${parts[0]}.${parts[1]}.${parts[2]}`)
+    .digest();
+  let actual: Buffer;
+  try {
+    actual = Buffer.from(parts[3], 'base64url');
+  } catch {
+    return false;
+  }
+  if (actual.length !== expected.length || !crypto.timingSafeEqual(actual, expected)) return false;
+  try {
+    return Buffer.from(parts[2], 'base64url').toString('utf-8').toLowerCase() === OWNER_EMAIL;
+  } catch {
+    return false;
+  }
+}
+
 function isOwnerAuthenticated(req: Request): boolean {
   pruneOwnerSessions();
   const tok = getOwnerTokenFromRequest(req);
-  return Boolean(tok && ownerSessions.has(tok));
+  if (!tok) return false;
+  return ownerSessions.has(tok) || verifySignedOwnerToken(tok);
 }
 
 function requireOwnerAuth(req: Request, res: Response, next: NextFunction): void {
@@ -545,10 +611,23 @@ function verifyStreamToken(mediaId: string, token: string): boolean {
   return crypto.timingSafeEqual(actual, expected);
 }
 
-function requireTelegramAuth(req: Request, res: Response, next: NextFunction): void {
+async function requireTelegramAuth(req: Request, res: Response, next: NextFunction): Promise<void> {
   if (!isOwnerAuthenticated(req)) {
     res.status(401).json({ error: 'Faça login com sua conta Google autorizada.' });
     return;
+  }
+
+  if (!teleDrive.isAuthenticated()) {
+    // Servidor reiniciou: religa sozinho com a sessão salva (secret TELEGRAM_SESSION ou a
+    // última sessão sincronizada), sem pedir novo login do Telegram.
+    const saved = ownerPinnedState.tgSession || process.env.TELEGRAM_SESSION?.trim();
+    if (saved) {
+      try {
+        await teleDrive.tryAutoConnect(saved, FIXED_TELEGRAM_CHANNEL);
+      } catch {
+        // cai na checagem abaixo
+      }
+    }
   }
 
   if (!teleDrive.isAuthenticated()) {
@@ -557,6 +636,30 @@ function requireTelegramAuth(req: Request, res: Response, next: NextFunction): v
   }
 
   next();
+}
+
+/**
+ * Localiza um vídeo do Telegram mesmo depois de reinício/hibernação do servidor.
+ * Os IDs são determinísticos (hash do arquivo ou ID da mensagem), então basta
+ * reconectar a sessão salva e reescanear o canal uma vez para o filme voltar a existir.
+ * Antes isso retornava 404 e o player mostrava "sessão expirada / não encontrado".
+ */
+async function resolveTelegramMedia(mediaId: string) {
+  let media = teleDrive.getMediaById(mediaId);
+  if (media) return media;
+  try {
+    if (!teleDrive.isAuthenticated()) {
+      const session = ownerPinnedState.tgSession || process.env.TELEGRAM_SESSION?.trim();
+      if (session) await teleDrive.tryAutoConnect(session, FIXED_TELEGRAM_CHANNEL);
+    }
+    if (teleDrive.isAuthenticated()) {
+      await teleDrive.scanCatalog();
+      media = teleDrive.getMediaById(mediaId);
+    }
+  } catch (err) {
+    console.warn('[telegram] reidratação do catálogo falhou:', err instanceof Error ? err.message : err);
+  }
+  return media;
 }
 
 function isValidMediaId(id: string): boolean {
@@ -584,6 +687,8 @@ async function startServer() {
     const ok = await teleDrive.tryAutoConnect();
     if (ok) {
       syncBootState();
+      // Já deixa o catálogo pronto: o primeiro play depois de um reinício não precisa esperar.
+      void teleDrive.scanCatalog().catch(() => {});
     } else if (!teleDrive.isSessionInvalidated()) {
       setTimeout(() => {
         if (!teleDrive.isAuthenticated() && !teleDrive.isSessionInvalidated()) {
@@ -615,7 +720,7 @@ async function startServer() {
       return;
     }
 
-    const media = teleDrive.getMediaById(mediaId);
+    const media = await resolveTelegramMedia(mediaId);
     if (!media) {
       res.status(404).end();
       return;
@@ -659,7 +764,7 @@ async function startServer() {
         return;
       }
 
-      const ownerToken = crypto.randomBytes(32).toString('hex');
+      const ownerToken = signOwnerToken(email);
       const driveSessionId = crypto.randomBytes(24).toString('hex');
 
       const nowTs = Date.now();
@@ -935,7 +1040,7 @@ async function startServer() {
         return;
       }
 
-      const ownerToken = crypto.randomBytes(32).toString('hex');
+      const ownerToken = signOwnerToken(email);
       const driveSessionId = crypto.randomBytes(24).toString('hex');
       const userProfile = {
         email,
@@ -1235,7 +1340,7 @@ async function startServer() {
       return;
     }
 
-    const media = teleDrive.getMediaById(mediaId);
+    const media = await resolveTelegramMedia(mediaId);
     if (!media) {
       res.status(404).json({ error: 'Arquivo não encontrado no catálogo.' });
       return;
@@ -1293,7 +1398,7 @@ async function startServer() {
         res.status(401).json({ error: 'Token de reprodução inválido ou expirado.' });
         return;
       }
-      const media = teleDrive.getMediaById(mediaId);
+      const media = await resolveTelegramMedia(mediaId);
       if (!media) {
         res.status(404).json({ error: 'Arquivo não encontrado no catálogo.' });
         return;
@@ -1354,7 +1459,7 @@ async function startServer() {
         res.status(401).end();
         return;
       }
-      const media = teleDrive.getMediaById(mediaId);
+      const media = await resolveTelegramMedia(mediaId);
       if (!media) {
         res.status(404).end();
         return;
@@ -2165,7 +2270,7 @@ async function startServer() {
   // ---------------------------------------------------------------------------
   // Vite Dev Middleware or Static Production Build
   // ---------------------------------------------------------------------------
-  if (process.env.NODE_ENV !== 'production') {
+  if (process.env.NODE_ENV !== 'production' && !process.argv.includes('--prod')) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },

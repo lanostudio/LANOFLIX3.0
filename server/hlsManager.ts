@@ -1,6 +1,7 @@
 import { type ChildProcess, spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import type { Request, Response } from 'express';
 import { ensureFfmpegReady, getFfmpegBin } from './ffmpegRuntime.ts';
@@ -240,7 +241,17 @@ function buildHlsFfmpegArgs(opts: HlsJobOptions, dir: string, m3u8Path: string, 
   args.push('-i', opts.internalUrl, '-map', '0:V:0', '-map', `0:a:${opts.audioTrack}?`, '-sn', '-dn');
 
   if (needsVideoTranscode) {
-    const scaleTarget = (opts.detectedWidth ?? 0) > 2560 ? 1280 : 1920;
+    // Transcode em tempo real precisa ser mais rápido que a reprodução. Em servidores com
+    // poucos núcleos (planos gratuitos/compartilhados) 1080p fica abaixo de 1x e o vídeo
+    // trava de tempos em tempos; 720p mantém a fluidez. Force 1080p com HLS_MAX_HEIGHT_WIDTH=1920.
+    const cpuCount = Math.max(1, os.cpus()?.length || 1);
+    const envWidth = Number(process.env.HLS_MAX_HEIGHT_WIDTH) || 0;
+    const scaleTarget =
+      envWidth > 0
+        ? envWidth
+        : (opts.detectedWidth ?? 0) > 2560 || cpuCount <= 2
+          ? 1280
+          : 1920;
     args.push(
       '-threads',
       '0',
