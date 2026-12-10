@@ -23,6 +23,7 @@ import type {
 import { formatDuration } from '../utils/filenameParser.ts';
 import { Fmp4HlsPlayer, supportsFmp4Mse } from '../utils/fmp4HlsPlayer.ts';
 import { getOwnerAuthHeaders } from '../utils/googleDrive.ts';
+import { attachPauseResumeGuard, type PauseResumeGuard } from '../utils/pauseResumeGuard.ts';
 
 interface VideoPlayerProps {
   file: MediaFileItem;
@@ -113,6 +114,7 @@ export function VideoPlayer({
   const autoRetryTimerRef = useRef<number | null>(null);
   const bufferingDelayTimerRef = useRef<number | null>(null);
   const msePlayerRef = useRef<Fmp4HlsPlayer | null>(null);
+  const pauseGuardRef = useRef<PauseResumeGuard | null>(null);
 
   const isRemuxActive = isCloudStream && streamMode === 'remux' && hasFfmpeg;
   const isContainerRemuxRequired =
@@ -436,6 +438,19 @@ export function VideoPlayer({
     };
   }, [scheduleHideControls]);
 
+  // Pausou -> ao retomar continua exatamente de onde parou (sem "pular" o tempo parado).
+  useEffect(() => {
+    if (probing || sessionExpired || !videoSrc) return;
+    const v = videoRef.current;
+    if (!v) return;
+    const guard = attachPauseResumeGuard(v);
+    pauseGuardRef.current = guard;
+    return () => {
+      guard.destroy();
+      if (pauseGuardRef.current === guard) pauseGuardRef.current = null;
+    };
+  }, [probing, sessionExpired, videoSrc]);
+
   const togglePlay = useCallback(() => {
     const v = videoRef.current;
     if (!v) return;
@@ -448,6 +463,7 @@ export function VideoPlayer({
 
   const seekTo = useCallback(
     (targetSeconds: number) => {
+      pauseGuardRef.current?.cancel();
       const clamped = Math.max(0, duration > 0 ? Math.min(duration - 1, targetSeconds) : targetSeconds);
       if (isRemuxActive) {
         const localTarget = clamped - seekOffset;

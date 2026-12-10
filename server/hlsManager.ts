@@ -579,8 +579,12 @@ export async function serveHlsSegment(
   if (segMatch) {
     const segIdx = parseInt(segMatch[1], 10);
     if (Number.isFinite(segIdx) && segIdx > job.lastServedSegIndex) {
+      // Salto grande para frente (ex.: Safari pulando para a "ponta ao vivo" depois de uma
+      // pausa): atualiza a posição mas NÃO apaga segmentos agora, para o player conseguir
+      // voltar ao ponto exato da pausa.
+      const bigJump = segIdx - job.lastServedSegIndex > 8 && job.lastServedSegIndex > 0;
       job.lastServedSegIndex = segIdx;
-      cleanupOldSegments(job);
+      if (!bigJump) cleanupOldSegments(job);
     }
   }
 
